@@ -1,0 +1,119 @@
+import os
+import sys
+from PySide6 import QtWidgets, QtGui
+from PIL import Image, ImageChops
+
+class ChannelPackerApp(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        self.initUI()
+
+    def initUI(self):
+        self.setWindowTitle('Image Channel Packer')
+        self.layout = QtWidgets.QVBoxLayout()
+
+        # Target Image Selection
+        target_layout = QtWidgets.QHBoxLayout()
+        self.target_label = QtWidgets.QLabel('Target Image:')
+        self.target_path = QtWidgets.QLineEdit()
+        self.target_path.setReadOnly(True)
+        browse_btn = QtWidgets.QPushButton('Browse')
+        browse_btn.clicked.connect(self.browse_target)
+        create_btn = QtWidgets.QPushButton('Create New')
+        create_btn.clicked.connect(self.create_new)
+        target_layout.addWidget(self.target_label)
+        target_layout.addWidget(self.target_path)
+        target_layout.addWidget(browse_btn)
+        target_layout.addWidget(create_btn)
+        self.layout.addLayout(target_layout)
+
+        # Channel Selection
+        self.channel_paths = {'Red': None, 'Green': None, 'Blue': None, 'Alpha': None}
+        for channel in self.channel_paths:
+            ch_layout = QtWidgets.QHBoxLayout()
+            ch_label = QtWidgets.QLabel(f'{channel} Channel:')
+            ch_path = QtWidgets.QLineEdit()
+            ch_path.setReadOnly(True)
+            ch_path.setAcceptDrops(True)
+            ch_path.installEventFilter(self)
+            browse_ch_btn = QtWidgets.QPushButton('Browse')
+            browse_ch_btn.clicked.connect(lambda checked, c=channel: self.browse_channel(c))
+            clear_ch_btn = QtWidgets.QPushButton('Clear')
+            clear_ch_btn.clicked.connect(lambda checked, c=channel: self.clear_channel(c))
+            ch_layout.addWidget(ch_label)
+            ch_layout.addWidget(ch_path)
+            ch_layout.addWidget(browse_ch_btn)
+            ch_layout.addWidget(clear_ch_btn)
+            self.layout.addLayout(ch_layout)
+            self.channel_paths[channel] = ch_path
+
+        # Pack Button
+        self.pack_btn = QtWidgets.QPushButton('Pack')
+        self.pack_btn.clicked.connect(self.pack_channels)
+        self.layout.addWidget(self.pack_btn)
+
+        self.setLayout(self.layout)
+
+    def browse_target(self):
+        file_path, _ = QtWidgets.QFileDialog.getOpenFileName(self, 'Select Target Image', '', 'Images (*.png *.jpg *.jpeg)')
+        if file_path:
+            self.target_path.setText(file_path)
+
+    def create_new(self):
+        save_path, _ = QtWidgets.QFileDialog.getSaveFileName(self, 'Create New Image', '', 'PNG Files (*.png)')
+        if save_path:
+            res, ok = QtWidgets.QInputDialog.getInt(self, 'Image Resolution', 'Enter resolution (e.g., 1024 for 1024x1024):', 1024, 1)
+            if ok:
+                new_image = Image.new('RGBA', (res, res), (0, 0, 0, 255))
+                new_image.save(save_path, 'PNG')
+                self.target_path.setText(save_path)
+
+    def browse_channel(self, channel):
+        file_path, _ = QtWidgets.QFileDialog.getOpenFileName(self, f'Select {channel} Channel Image', '', 'Images (*.png *.jpg *.jpeg)')
+        if file_path:
+            self.channel_paths[channel].setText(file_path)
+
+    def clear_channel(self, channel):
+        self.channel_paths[channel].clear()
+
+    def pack_channels(self):
+        target_path = self.target_path.text()
+        if not target_path:
+            QtWidgets.QMessageBox.warning(self, 'Warning', 'Please select or create a target image.')
+            return
+
+        target_image = Image.open(target_path).convert('RGBA')
+        res = target_image.size
+
+        channels = {}
+        for channel in self.channel_paths:
+            path = self.channel_paths[channel].text()
+            if path:
+                img = Image.open(path).convert('L').resize(res, Image.LANCZOS)
+                channels[channel] = img
+            else:
+                if channel == 'Alpha':
+                    channels[channel] = Image.new('L', res, 255)  # Solid white for Alpha channel
+                else:
+                    channels[channel] = Image.new('L', res, 0)  # Solid black for other channels
+
+        packed_image = Image.merge('RGBA', (channels['Red'], channels['Green'], channels['Blue'], channels['Alpha']))
+        packed_image.save(target_path)
+        QtWidgets.QMessageBox.information(self, 'Success', 'Image packed successfully!')
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtGui.QDragEnterEvent.DragEnter and event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            return True
+        elif event.type() == QtGui.QDropEvent.Drop and event.mimeData().hasUrls():
+            urls = event.mimeData().urls()
+            if urls:
+                obj.setText(urls[0].toLocalFile())
+            return True
+        return super().eventFilter(obj, event)
+
+if __name__ == '__main__':
+    app = QtWidgets.QApplication(sys.argv)
+    window = ChannelPackerApp()
+    window.show()
+    sys.exit(app.exec())
